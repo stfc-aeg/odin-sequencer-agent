@@ -1,0 +1,36 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          # setuptools_scm needs the tags to work out the version
+          fetch-depth: 0
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install odin-sequencer
+        # The MCP server is not yet released, so install it from its branch. Replace this with a
+        # version pin in pyproject.toml once odin-sequencer is released with the MCP server
+        run: pip install "odin-sequencer[mcp] @ git+https://github.com/stfc-aeg/odin-sequencer@mcp_server"
+      - name: Install the agent
+        run: pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check src tests
+      - name: Type check
+        run: mypy
+      - name: Test
+        run: pytest
