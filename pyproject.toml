@@ -1,0 +1,100 @@
+[build-system]
+requires = ["setuptools>=64", "setuptools_scm>=8", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "odin-sequencer-agent"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+description = "A chat agent that operates odin-sequencer through its MCP server"
+# odin-sequencer's [mcp] extra provides the shared configuration and logging modules, and the MCP
+# server the agent can launch itself over stdio. Add a minimum version once odin-sequencer is
+# released with the MCP server.
+dependencies = [
+    "odin-sequencer[mcp]",
+    "langchain[mcp]>=1.5.2",
+    "langgraph>=1.2.20",
+    "fastmcp>=4.2",
+    "prompt_toolkit>=3.0",
+    "rich>=13.9",
+    # WebSocket support in uvicorn, for the web interface
+    "websockets>=13.0",
+]
+dynamic = ["version"]
+license.file = "LICENSE"
+readme = "README.rst"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+# Claude and Gemini models on Vertex AI. The [anthropic] extra is needed for Claude models only
+vertex = [
+    "langchain-google-vertexai[anthropic]>=3.2.5",
+]
+# OpenAI and OpenAI-compatible model servers
+openai = [
+    "langchain-openai>=1.8.5",
+]
+# Models served by Ollama
+ollama = [
+    "langchain-ollama>=1.2.0",
+]
+dev = [
+    "httpx",  # for Starlette's test client
+    "mypy",
+    "pytest",
+    "pytest-cov",
+    "ruff",
+]
+
+[project.scripts]
+odin-sequencer-agent = "odin_sequencer_agent.app:main"
+
+[project.urls]
+GitHub = "https://github.com/stfc-aeg/odin-sequencer-agent.git"
+
+[[project.authors]] # Further authors may be added by duplicating this section
+email = "tim.nicholls@stfc.ac.uk"
+name = "Tim Nicholls"
+
+[tool.setuptools_scm]
+version_file = "src/odin_sequencer_agent/_version.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+files = ["src/odin_sequencer_agent"]
+mypy_path = "src"
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[tool.ruff]
+src = ["src"]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "D",    # docstrings
+    "C",    # flake8-comprehensions
+    "E",    # pycodestyle errors
+    "F",    # pyflakes rules
+    "W",    # pycodestyle warnings
+    "I",    # isort
+    "PLR",  # magic values and long functions
+    "SIM",  # similarities, collapsible conditionals
+    "BLE",  # broad exception clauses
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests compare against literal expected values
+"tests/**" = ["PLR2004"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
