@@ -9,11 +9,22 @@ Tim Nicholls, STFC Detector Systems Software Group.
 
 import logging
 import sys
-from typing import Optional, Sequence
+from typing import NoReturn, Optional, Sequence
 
 from odin_sequencer.mcp.log import setup_logging
 
 from .config import parse_config
+
+
+def exit_missing_dependencies(error: ImportError) -> NoReturn:
+    """Exit, explaining that the agent's dependencies are missing.
+
+    :param error: the error raised when importing them
+    """
+    sys.exit(
+        f"The odin-sequencer agent's dependencies are missing: reinstall it, e.g. "
+        f"pip install 'odin-sequencer-agent[vertex]': {error}"
+    )
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
@@ -33,10 +44,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         else:
             from .cli import run
     except ImportError as error:
-        sys.exit(
-            f"The odin-sequencer agent's dependencies are missing: reinstall it, e.g. "
-            f"pip install 'odin-sequencer-agent[vertex]': {error}"
-        )
+        exit_missing_dependencies(error)
 
     try:
         run(config)

@@ -7,8 +7,8 @@ Tim Nicholls, STFC Detector Systems Software Group.
 
 import anyio
 
+from .app import exit_missing_dependencies
 from .config import McpAgentConfig
-from .engine import run_session
 from .terminal import TerminalUI
 
 
@@ -17,4 +17,15 @@ def run(config: McpAgentConfig) -> None:
 
     :param config: agent configuration
     """
-    anyio.run(run_session, config, TerminalUI(history_file=config.history_file))
+    ui = TerminalUI(history_file=config.history_file)
+    # Importing the engine, with LangChain and the MCP client, takes a second or two, so a spinner
+    # is shown first
+    ui.activity("Starting…")
+    try:
+        try:
+            from .engine import run_session
+        except ImportError as error:
+            exit_missing_dependencies(error)
+        anyio.run(run_session, config, ui)
+    finally:
+        ui.activity(None)

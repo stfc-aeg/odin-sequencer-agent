@@ -17,8 +17,11 @@ Tim Nicholls, STFC Detector Systems Software Group.
 
 import logging
 import sys
+import threading
+import time
 import warnings
-from typing import Any
+from concurrent.futures import Future
+from typing import Any, Callable, TypeVar
 from urllib.parse import urlparse
 
 import anyio.to_thread
@@ -30,6 +33,7 @@ from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
@@ -57,6 +61,8 @@ EXIT_COMMANDS = {"exit", "quit"}
 CANCELLED_CONTENT = "Cancelled by the user before it completed"
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 def make_llm(config: McpAgentConfig) -> BaseChatModel:
@@ -132,19 +138,28 @@ async def decline_elicitation(message, response_type, params, context) -> Elicit
     return ElicitResult(action="decline")
 
 
-async def build_agent(adapter: MCPAdapter, llm: BaseChatModel) -> tuple[Any, list]:
-    """Build the agent from the MCP server's tools and instructions.
+async def list_server_tools(adapter: MCPAdapter) -> tuple[list[BaseTool], str | None]:
+    """List the MCP server's tools, and get the instructions it published.
 
     :param adapter: MCP adapter, connected to the server
-    :param llm: chat model to use
-    :return: tuple of the agent and the server's tools
+    :return: tuple of the server's tools and its instructions, or None if it has none
     """
     tools = await adapter.list_tools()
-
-    # Instructions the server published when the connection was established (None if it has none)
+    # The instructions were published when the connection was established
     # (a multi-server ClientGroup has no single set of instructions)
     client = adapter.client
     instructions = client.instructions if isinstance(client, Client) else None
+    return tools, instructions
+
+
+def create_chat_agent(llm: BaseChatModel, tools: list[BaseTool], instructions: str | None) -> Any:
+    """Create the agent from the chat model and the MCP server's tools and instructions.
+
+    :param llm: chat model to use
+    :param tools: the MCP server's tools
+    :param instructions: instructions published by the MCP server, if any
+    :return: the agent
+    """
     system_prompt = f"{SYSTEM}\n\nServer instructions:\n{instructions}" if instructions else SYSTEM
 
     # Pause for approval before running any tool that may change the system
@@ -159,14 +174,13 @@ async def build_agent(adapter: MCPAdapter, llm: BaseChatModel) -> tuple[Any, lis
 
     # The checkpointer keeps the conversation history per thread_id between prompts, and
     # holds the run's state while it is paused for approval
-    agent = create_agent(
+    return create_agent(
         llm,
         tools=tools,
         system_prompt=system_prompt,
         middleware=[approval],
         checkpointer=InMemorySaver(),
     )
-    return agent, tools
 
 
 async def stream_run(
@@ -344,29 +358,79 @@ async def offer_abort(session: ChatSession) -> None:
     ui.info(result.get("message", "Abort requested."))
 
 
+def start_in_thread(func: Callable[..., T], *args: Any) -> Future[T]:
+    """Start calling a function in a daemon thread, returning a future for its result.
+
+    The thread is a daemon so that, if the agent fails while it runs, the agent can exit without
+    waiting for it.
+
+    :param func: function to call
+    :param args: arguments of the call
+    :return: future that gives the function's result or raises its exception
+    """
+    future: Future[T] = Future()
+
+    def call() -> None:
+        future.set_running_or_notify_cancel()
+        try:
+            future.set_result(func(*args))
+        except BaseException as e:  # noqa: BLE001 - passed to whoever waits for the result
+            future.set_exception(e)
+
+    threading.Thread(target=call, name=f"start-{func.__name__}", daemon=True).start()
+    return future
+
+
+def timed(func: Callable[..., T], description: str) -> Callable[..., T]:
+    """Wrap a function to log how long each call takes, at INFO level.
+
+    :param func: function to wrap
+    :param description: description of what the function does, for the log
+    :return: the wrapped function
+    """
+    def wrapper(*args: Any) -> T:
+        start = time.monotonic()
+        result = func(*args)
+        logger.info("%s took %.2f s", description, time.monotonic() - start)
+        return result
+
+    return wrapper
+
+
 async def run_session(config: McpAgentConfig, ui: AgentUI) -> None:
     """Run a chat session with the given user interface until the user exits.
 
     :param config: agent configuration
     :param ui: user interface
     """
-    # Creating the model may import its provider's package and load credentials, which takes a
-    # few seconds, so it runs in a worker thread rather than blocking a web interface
-    llm = await anyio.to_thread.run_sync(make_llm, config)
-    ui.info(f"Using model {config.model}.")
-    ui.info(f"Connecting to {describe_connection(config)}.")
+    ui.activity(f"Loading model {config.model} and connecting to the MCP server…")
+    try:
+        # Creating the model imports its provider's packages and may load credentials, which
+        # takes a few seconds, so it is done in a thread while connecting to the MCP server
+        llm_future = start_in_thread(timed(make_llm, "Loading the model"), config)
 
-    async with MCPAdapter(make_client(config, ui)) as adapter:
-        agent, tools = await build_agent(adapter, llm)
-        # The adapter was given a single client, so it doesn't make a group of them
-        client = adapter.client
-        if not isinstance(client, Client):
-            raise TypeError(f"Expected an MCP client, not {type(client).__name__}")
-        session = ChatSession(
-            agent, client, ui, tools=tools, model=config.model,
-            connection=short_connection(config),
-        )
-        await prompt_loop(session)
+        start = time.monotonic()
+        async with MCPAdapter(make_client(config, ui)) as adapter:
+            tools, instructions = await list_server_tools(adapter)
+            logger.info("Connecting to the MCP server took %.2f s", time.monotonic() - start)
+            ui.info(f"Connected to {describe_connection(config)} ({len(tools)} tools).")
+
+            llm = await anyio.to_thread.run_sync(llm_future.result, abandon_on_cancel=True)
+            ui.info(f"Using model {config.model}.")
+            agent = create_chat_agent(llm, tools, instructions)
+
+            # The adapter was given a single client, so it doesn't make a group of them
+            client = adapter.client
+            if not isinstance(client, Client):
+                raise TypeError(f"Expected an MCP client, not {type(client).__name__}")
+            session = ChatSession(
+                agent, client, ui, tools=tools, model=config.model,
+                connection=short_connection(config),
+            )
+            ui.activity(None)
+            await prompt_loop(session)
+    finally:
+        ui.activity(None)
 
 
 async def prompt_loop(session: ChatSession) -> None:

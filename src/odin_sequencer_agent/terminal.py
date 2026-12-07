@@ -288,6 +288,21 @@ class TerminalUI:
 
     # Output outside turns
 
+    def activity(self, text: str | None) -> None:
+        """Show what the agent is busy with outside a turn next to a spinner, or None to clear it.
+
+        Nothing is shown when output is not a terminal, so that scripted output is unchanged.
+
+        :param text: description of the activity, or None to stop showing it
+        """
+        if not self.rich:
+            return
+        if text is None:
+            self._stop_live()
+            return
+        self._set_status(text)
+        self._start_live()
+
     def info(self, message: str) -> None:
         """Show an informational message.
 
@@ -389,18 +404,12 @@ class TerminalUI:
         self._after_tool_output = False
         self._set_status(THINKING)
         if self.rich:
-            self._live = Live(
-                console=self.console, get_renderable=self._render, transient=True,
-                refresh_per_second=10,
-            )
-            self._live.start()
+            self._start_live()
 
     def end_turn(self) -> None:
         """Finish showing a run of the agent, printing the rest of the reply."""
         self._flush_reply()
-        if self._live is not None:
-            self._live.stop()
-            self._live = None
+        self._stop_live()
         if not self.rich:
             print(flush=True)
 
@@ -472,6 +481,21 @@ class TerminalUI:
         :param status: status text
         """
         self._spinner.update(text=Text(status, style="dim"))
+
+    def _start_live(self) -> None:
+        """Start the live display of the spinner and reply, unless it is already shown."""
+        if self._live is None:
+            self._live = Live(
+                console=self.console, get_renderable=self._render, transient=True,
+                refresh_per_second=10,
+            )
+            self._live.start()
+
+    def _stop_live(self) -> None:
+        """Stop the live display, if it is shown."""
+        if self._live is not None:
+            self._live.stop()
+            self._live = None
 
     def _render(self) -> RenderableType:
         """Return the live display: the reply being written, or else the spinner."""

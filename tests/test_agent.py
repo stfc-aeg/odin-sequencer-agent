@@ -706,3 +706,130 @@ async def test_run_cancellable_uses_the_ui_cancel_source():
 
     assert await run_cancellable(CancellingUI(), quick) is False
     assert finished == [True]
+
+
+class FakeAdapter:
+    """MCP adapter giving a read-only tool and one that needs approval, or failing to connect."""
+
+    error: Exception | None = None
+
+    def __init__(self, client):
+        """Keep the client, as MCPAdapter does."""
+        self.client = client
+
+    async def __aenter__(self):
+        """Connect, or raise the class's error."""
+        if self.error is not None:
+            raise self.error
+        return self
+
+    async def __aexit__(self, *exc_info):
+        """Disconnect."""
+
+    async def list_tools(self):
+        """Return the server's tools."""
+        def status() -> None:
+            """Get the status."""
+
+        def run() -> None:
+            """Run something."""
+
+        return [
+            StructuredTool.from_function(status, metadata={
+                "mcp": {"tool": {"annotations": {"read_only_hint": True}}}}),
+            StructuredTool.from_function(run),
+        ]
+
+
+def recording_ui():
+    """Make a plain user interface that records the activities and messages it is given."""
+    ui = plain_ui()
+    ui.activities, ui.messages = [], []
+    ui.activity = ui.activities.append
+    ui.info = ui.messages.append
+    return ui
+
+
+@pytest.fixture
+def fake_startup(monkeypatch):
+    """Replace the model, the MCP adapter and the prompt loop, recording the sessions run."""
+    sessions = []
+
+    async def prompt_loop(session):
+        sessions.append(session)
+
+    monkeypatch.setattr(engine, "make_llm", lambda config: FakeModel(responses=[]))
+    monkeypatch.setattr(engine, "MCPAdapter", FakeAdapter)
+    monkeypatch.setattr(FakeAdapter, "error", None)
+    monkeypatch.setattr(engine, "prompt_loop", prompt_loop)
+    return sessions
+
+
+STARTUP_CONFIG = McpAgentConfig(model="a:b", url="http://h/mcp")
+
+
+def test_run_session_reports_startup(fake_startup):
+    """Test that the session shows startup activity, then reports the connection and model."""
+    ui = recording_ui()
+    anyio.run(engine.run_session, STARTUP_CONFIG, ui)
+
+    assert ui.activities[0] == "Loading model a:b and connecting to the MCP server…"
+    assert ui.activities[1:] == [None, None]
+    assert ui.messages == [
+        "Connected to MCP server at http://h/mcp (2 tools).", "Using model a:b.",
+    ]
+    [session] = fake_startup
+    assert [tool.name for tool in session.tools] == ["status", "run"]
+    assert (session.model, session.connection) == ("a:b", "h")
+    assert session.agent is not None
+
+
+def test_run_session_model_error(fake_startup, monkeypatch):
+    """Test that an error creating the model is raised as it is, after clearing the activity."""
+    def make_llm(config):
+        raise ValueError("no such model")
+
+    monkeypatch.setattr(engine, "make_llm", make_llm)
+    ui = recording_ui()
+    with pytest.raises(ValueError, match="no such model"):
+        anyio.run(engine.run_session, STARTUP_CONFIG, ui)
+    assert ui.activities[-1] is None
+    assert fake_startup == []
+
+
+def test_run_session_connection_error(fake_startup, monkeypatch):
+    """Test that an error connecting to the MCP server is raised as it is."""
+    monkeypatch.setattr(FakeAdapter, "error", RuntimeError("Client failed to connect"))
+    ui = recording_ui()
+    with pytest.raises(RuntimeError, match="failed to connect"):
+        anyio.run(engine.run_session, STARTUP_CONFIG, ui)
+    assert ui.activities[-1] is None
+    assert ui.messages == []
+
+
+def test_start_in_thread():
+    """Test that a function started in a thread gives its result or raises its exception."""
+    assert engine.start_in_thread(lambda a, b: a + b, 1, 2).result(5) == 3
+    with pytest.raises(ZeroDivisionError):
+        engine.start_in_thread(lambda: 1 / 0).result(5)
+
+
+def test_terminal_activity(capsys):
+    """Test that activity shows a spinner in a terminal, and nothing in plain output."""
+    ui = plain_ui()
+    ui.activity("Starting…")
+    assert ui._live is None
+    ui.activity(None)
+    assert capsys.readouterr().out == ""
+
+    ui = plain_ui(Console(file=io.StringIO(), force_terminal=True, color_system=None))
+    ui.activity("Starting…")
+    live = ui._live
+    assert live is not None and live.is_started
+    # A turn started during an activity uses the same live display, and ending it stops it
+    ui.start_turn()
+    assert ui._live is live
+    ui.end_turn()
+    assert ui._live is None and not live.is_started
+    ui.activity(None)
+    assert ui._live is None

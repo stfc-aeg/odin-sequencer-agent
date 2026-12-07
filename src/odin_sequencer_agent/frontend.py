@@ -92,6 +92,9 @@ class AgentUI(Protocol):
 
     # Output outside turns
 
+    def activity(self, text: str | None) -> None:
+        """Show what the agent is busy with outside a turn, e.g. starting, or None to clear it."""
+
     def info(self, message: str) -> None:
         """Show an informational message."""
 

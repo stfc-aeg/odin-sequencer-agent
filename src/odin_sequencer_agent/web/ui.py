@@ -408,6 +408,12 @@ class WebUI:
 
     # AgentUI: output
 
+    def activity(self, text: str | None) -> None:
+        """Ignore the agent's activity outside turns: clients see that it is busy until it starts.
+
+        :param text: description of the activity, or None
+        """
+
     def info(self, message: str) -> None:
         """Show an informational message."""
         self._broadcast(TextMessage(level="info", text=message))
