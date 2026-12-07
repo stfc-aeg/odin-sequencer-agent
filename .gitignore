@@ -108,3 +108,8 @@ _version.py
 
 # mac files
 .DS_Store
+
+# Frontend
+node_modules/
+dist-app/
+*.tsbuildinfo

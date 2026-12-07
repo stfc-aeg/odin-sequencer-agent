@@ -1,0 +1,518 @@
+{
+ "events": [
+  {
+   "type": "snapshot",
+   "version": 1,
+   "transcript": [
+    {
+     "type": "message",
+     "level": "info",
+     "text": "Type a prompt below, or /help for the commands. Press Stop to cancel a reply."
+    }
+   ],
+   "commands": [
+    {
+     "name": "help",
+     "help": "show the commands",
+     "arguments": []
+    },
+    {
+     "name": "tools",
+     "help": "list the server's tools and which need approval",
+     "arguments": []
+    },
+    {
+     "name": "sequences",
+     "help": "list sequences, optionally in a module and/or matching a name pattern (e.g. '*add*')",
+     "arguments": []
+    },
+    {
+     "name": "status",
+     "help": "show the status of the current or last sequence",
+     "arguments": []
+    },
+    {
+     "name": "abort",
+     "help": "abort the running sequence",
+     "arguments": []
+    },
+    {
+     "name": "approvals",
+     "help": "show what is allowed without asking, or reset it",
+     "arguments": [
+      "reset"
+     ]
+    },
+    {
+     "name": "clear",
+     "help": "start a new conversation",
+     "arguments": []
+    },
+    {
+     "name": "exit",
+     "help": "quit (also /quit)",
+     "arguments": []
+    }
+   ],
+   "status": {
+    "type": "status",
+    "model": "p:m",
+    "connection": "stdio",
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "tokens": "0 in, 0 out",
+    "busy": false,
+    "activity": ""
+   },
+   "example_prompts": [
+    "List the sequences"
+   ]
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": true,
+   "activity": ""
+  },
+  {
+   "type": "user_prompt",
+   "text": "Run the quick tool"
+  },
+  {
+   "type": "turn_start"
+  },
+  {
+   "type": "tool_call",
+   "name": "quick_tool",
+   "args": {},
+   "summary": "quick_tool()"
+  },
+  {
+   "type": "turn_end"
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": true,
+   "activity": ""
+  },
+  {
+   "type": "approval_request",
+   "id": "1",
+   "summary": "Call tool quick_tool",
+   "details": [],
+   "scope_label": "tool quick_tool"
+  },
+  {
+   "type": "resolved",
+   "id": "1",
+   "outcome": "approve",
+   "reason": ""
+  },
+  {
+   "type": "turn_start"
+  },
+  {
+   "type": "tool_result",
+   "content": "ok",
+   "error": false
+  },
+  {
+   "type": "reply_delta",
+   "text": "The tool **worked**.\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+  },
+  {
+   "type": "turn_end"
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": true,
+   "activity": ""
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": false,
+   "activity": ""
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": true,
+   "activity": ""
+  },
+  {
+   "type": "user_prompt",
+   "text": "/help"
+  },
+  {
+   "type": "table",
+   "title": "Commands",
+   "columns": [
+    "Command",
+    "Description"
+   ],
+   "rows": [
+    [
+     "/help",
+     "show the commands"
+    ],
+    [
+     "/tools",
+     "list the server's tools and which need approval"
+    ],
+    [
+     "/sequences [module] [pattern]",
+     "list sequences, optionally in a module and/or matching a name pattern (e.g. '*add*')"
+    ],
+    [
+     "/status",
+     "show the status of the current or last sequence"
+    ],
+    [
+     "/abort",
+     "abort the running sequence"
+    ],
+    [
+     "/approvals [reset]",
+     "show what is allowed without asking, or reset it"
+    ],
+    [
+     "/clear",
+     "start a new conversation"
+    ],
+    [
+     "/exit",
+     "quit (also /quit)"
+    ]
+   ]
+  },
+  {
+   "type": "message",
+   "level": "info",
+   "text": "Anything else is sent to the agent. Press Stop to cancel a reply or command."
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": false,
+   "activity": ""
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": true,
+   "activity": ""
+  },
+  {
+   "type": "user_prompt",
+   "text": "Run it again"
+  },
+  {
+   "type": "turn_start"
+  },
+  {
+   "type": "tool_call",
+   "name": "quick_tool",
+   "args": {},
+   "summary": "quick_tool()"
+  },
+  {
+   "type": "turn_end"
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": true,
+   "activity": ""
+  },
+  {
+   "type": "approval_request",
+   "id": "2",
+   "summary": "Call tool quick_tool",
+   "details": [],
+   "scope_label": "tool quick_tool"
+  },
+  {
+   "type": "resolved",
+   "id": "2",
+   "outcome": "reject",
+   "reason": "not now"
+  },
+  {
+   "type": "turn_start"
+  },
+  {
+   "type": "tool_result",
+   "content": "User rejected the tool call for `quick_tool` with reason: not now",
+   "error": true
+  },
+  {
+   "type": "reply_delta",
+   "text": "Not run, as you asked."
+  },
+  {
+   "type": "turn_end"
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": true,
+   "activity": ""
+  },
+  {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": false,
+   "activity": ""
+  }
+ ],
+ "snapshot": {
+  "type": "snapshot",
+  "version": 1,
+  "transcript": [
+   {
+    "type": "message",
+    "level": "info",
+    "text": "Type a prompt below, or /help for the commands. Press Stop to cancel a reply."
+   },
+   {
+    "type": "user_prompt",
+    "text": "Run the quick tool"
+   },
+   {
+    "type": "turn_start"
+   },
+   {
+    "type": "tool_call",
+    "name": "quick_tool",
+    "args": {},
+    "summary": "quick_tool()"
+   },
+   {
+    "type": "turn_end"
+   },
+   {
+    "type": "approval_request",
+    "id": "1",
+    "summary": "Call tool quick_tool",
+    "details": [],
+    "scope_label": "tool quick_tool"
+   },
+   {
+    "type": "resolved",
+    "id": "1",
+    "outcome": "approve",
+    "reason": ""
+   },
+   {
+    "type": "turn_start"
+   },
+   {
+    "type": "tool_result",
+    "content": "ok",
+    "error": false
+   },
+   {
+    "type": "reply_delta",
+    "text": "The tool **worked**.\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+   },
+   {
+    "type": "turn_end"
+   },
+   {
+    "type": "user_prompt",
+    "text": "/help"
+   },
+   {
+    "type": "table",
+    "title": "Commands",
+    "columns": [
+     "Command",
+     "Description"
+    ],
+    "rows": [
+     [
+      "/help",
+      "show the commands"
+     ],
+     [
+      "/tools",
+      "list the server's tools and which need approval"
+     ],
+     [
+      "/sequences [module] [pattern]",
+      "list sequences, optionally in a module and/or matching a name pattern (e.g. '*add*')"
+     ],
+     [
+      "/status",
+      "show the status of the current or last sequence"
+     ],
+     [
+      "/abort",
+      "abort the running sequence"
+     ],
+     [
+      "/approvals [reset]",
+      "show what is allowed without asking, or reset it"
+     ],
+     [
+      "/clear",
+      "start a new conversation"
+     ],
+     [
+      "/exit",
+      "quit (also /quit)"
+     ]
+    ]
+   },
+   {
+    "type": "message",
+    "level": "info",
+    "text": "Anything else is sent to the agent. Press Stop to cancel a reply or command."
+   },
+   {
+    "type": "user_prompt",
+    "text": "Run it again"
+   },
+   {
+    "type": "turn_start"
+   },
+   {
+    "type": "tool_call",
+    "name": "quick_tool",
+    "args": {},
+    "summary": "quick_tool()"
+   },
+   {
+    "type": "turn_end"
+   },
+   {
+    "type": "approval_request",
+    "id": "2",
+    "summary": "Call tool quick_tool",
+    "details": [],
+    "scope_label": "tool quick_tool"
+   },
+   {
+    "type": "resolved",
+    "id": "2",
+    "outcome": "reject",
+    "reason": "not now"
+   },
+   {
+    "type": "turn_start"
+   },
+   {
+    "type": "tool_result",
+    "content": "User rejected the tool call for `quick_tool` with reason: not now",
+    "error": true
+   },
+   {
+    "type": "reply_delta",
+    "text": "Not run, as you asked."
+   },
+   {
+    "type": "turn_end"
+   }
+  ],
+  "commands": [
+   {
+    "name": "help",
+    "help": "show the commands",
+    "arguments": []
+   },
+   {
+    "name": "tools",
+    "help": "list the server's tools and which need approval",
+    "arguments": []
+   },
+   {
+    "name": "sequences",
+    "help": "list sequences, optionally in a module and/or matching a name pattern (e.g. '*add*')",
+    "arguments": []
+   },
+   {
+    "name": "status",
+    "help": "show the status of the current or last sequence",
+    "arguments": []
+   },
+   {
+    "name": "abort",
+    "help": "abort the running sequence",
+    "arguments": []
+   },
+   {
+    "name": "approvals",
+    "help": "show what is allowed without asking, or reset it",
+    "arguments": [
+     "reset"
+    ]
+   },
+   {
+    "name": "clear",
+    "help": "start a new conversation",
+    "arguments": []
+   },
+   {
+    "name": "exit",
+    "help": "quit (also /quit)",
+    "arguments": []
+   }
+  ],
+  "status": {
+   "type": "status",
+   "model": "p:m",
+   "connection": "stdio",
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "tokens": "0 in, 0 out",
+   "busy": false,
+   "activity": ""
+  },
+  "example_prompts": [
+   "List the sequences"
+  ]
+ }
+}

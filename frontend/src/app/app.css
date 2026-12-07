@@ -1,0 +1,4 @@
+/* The chat fills the window below OdinApp's navigation bar */
+.agent-app-page {
+  height: calc(100dvh - var(--agent-app-navbar-height, 3.5rem));
+}
