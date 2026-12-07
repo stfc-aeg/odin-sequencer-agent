@@ -38,7 +38,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from .approvals import describe_tool_call, needs_approval
-from .commands import COMMANDS, run_command
+from .commands import available_commands, run_command
 from .config import McpAgentConfig
 from .frontend import AgentUI, TurnInterrupted
 from .session import ChatSession, TokenUsage, call_tool_data, run_cancellable
@@ -439,7 +439,9 @@ async def prompt_loop(session: ChatSession) -> None:
     :param session: the chat session, with its agent, MCP client and user interface
     """
     ui = session.ui
-    ui.set_commands({name: (c.help, c.arguments) for name, c in COMMANDS.items()})
+    ui.set_commands(
+        {name: (c.help, c.arguments) for name, c in available_commands(ui).items()}
+    )
     ui.set_status(session.status)
     ui.info(ui.welcome_text)
 

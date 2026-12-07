@@ -126,7 +126,9 @@ def test_turn_streams_reply_and_status():
         websocket, snapshot = web.connect()
         assert snapshot["version"] == protocol.PROTOCOL_VERSION
         assert snapshot["example_prompts"] == ["List the sequences"]
-        assert "help" in [command["name"] for command in snapshot["commands"]]
+        names = [command["name"] for command in snapshot["commands"]]
+        assert "help" in names
+        assert "exit" not in names
 
         prompt(websocket, "hi")
         events = receive_until(websocket, of_type("turn_end"))
@@ -134,7 +136,7 @@ def test_turn_streams_reply_and_status():
         assert types.index("user_prompt") < types.index("turn_start") < types.index("reply_delta")
         assert {"type": "user_prompt", "text": "hi"} in events
         assert {"type": "status", "model": "p:m", "connection": "stdio", "input_tokens": 0,
-                "output_tokens": 0, "tokens": "0 in, 0 out", "busy": True} in events
+                "output_tokens": 0, "tokens": "0 in, 0 out", "busy": True, "activity": ""} in events
         assert reply_text(events) == "hello there"
         status = receive_until(websocket, idle)
         assert status[-1]["model"] == "p:m"
@@ -308,6 +310,32 @@ def test_reset_approvals_and_refused_prompts():
         assert websocket.receive_json()["text"].startswith("Invalid message")
         websocket.send_text("not json")
         assert websocket.receive_json()["text"].startswith("Invalid message")
+
+
+def test_help_leaves_out_exit():
+    """Test that /help in the web interface doesn't offer /exit, which clients can't use."""
+    with web_session([]) as web:
+        websocket, _ = web.connect()
+        prompt(websocket, "/help")
+        table = receive_until(websocket, of_type("table"))[-1]
+        usages = [row[0] for row in table["rows"]]
+        assert "/help" in usages
+        assert "/exit" not in usages
+
+
+def test_activity_shown_in_status():
+    """Test that the activity outside turns, at first starting, is sent in the status."""
+    ui = WebUI()
+    with TestClient(create_app(ui)) as client, client.websocket_connect("/ws") as websocket:
+        assert websocket.receive_json()["status"]["activity"] == "Starting…"
+        client.portal.call(ui.activity, "Loading model…")
+        status = websocket.receive_json()
+        assert status["type"] == "status"
+        assert status["activity"] == "Loading model…"
+        assert status["busy"]
+        assert ui.snapshot()["status"]["activity"] == "Loading model…"
+        client.portal.call(ui.activity, None)
+        assert websocket.receive_json()["activity"] == ""
 
 
 def test_transcript_combines_progress_and_is_bounded():

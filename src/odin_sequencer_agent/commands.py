@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 from .approvals import format_value, needs_approval
+from .frontend import AgentUI
 from .session import ChatSession, call_tool_data, run_cancellable
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ async def show_help(session: ChatSession, args: list[str]) -> None:
     """Show the commands."""
     session.ui.table(
         "Commands", ["Command", "Description"],
-        [(command.usage, command.help) for command in COMMANDS.values()],
+        [(command.usage, command.help) for command in available_commands(session.ui).values()],
     )
     session.ui.info(f"Anything else is sent to the agent. {session.ui.controls_text}")
 
@@ -201,6 +202,15 @@ COMMANDS: dict[str, SlashCommand] = {
 }
 
 EXIT = {"exit", "quit"}
+
+
+def available_commands(ui: AgentUI) -> dict[str, SlashCommand]:
+    """Return the slash commands offered by a user interface: /exit only if the user can quit.
+
+    :param ui: the user interface
+    """
+    return {name: command for name, command in COMMANDS.items()
+            if ui.can_quit or name != "exit"}
 
 
 async def run_command(session: ChatSession, line: str) -> bool:

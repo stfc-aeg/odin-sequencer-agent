@@ -62,6 +62,11 @@ class AgentUI(Protocol):
         """Return a description of the input controls, shown by /help."""
         ...
 
+    @property
+    def can_quit(self) -> bool:
+        """Return whether the user can end the session from this interface, e.g. with /exit."""
+        ...
+
     # Configuration
 
     def set_commands(self, commands: Mapping[str, tuple[str, Sequence[str]]]) -> None:

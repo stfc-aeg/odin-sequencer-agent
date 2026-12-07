@@ -162,6 +162,9 @@ class TerminalUI:
         # Whether tool output was printed since the reply text, so a gap is needed before more
         self._after_tool_output = False
 
+    #: the user ends the session with /exit or Ctrl-D
+    can_quit = True
+
     # Help text
 
     @property

@@ -143,6 +143,8 @@ class WebUI:
 
     welcome_text = "Type a prompt below, or /help for the commands. Press Stop to cancel a reply."
     controls_text = "Press Stop to cancel a reply or command."
+    #: the session is shared by every client, and outlives them, so no client can end it
+    can_quit = False
 
     def __init__(self, example_prompts: Sequence[str] = (), transcript_size: int = TRANSCRIPT_SIZE):
         """Initialise the user interface, with no clients connected.
@@ -157,6 +159,8 @@ class WebUI:
         self._status: Optional[Callable[[], SessionStatus]] = None
         # Busy until the agent first asks for a prompt, e.g. while it connects to the server
         self._busy = True
+        # What the agent is busy with outside a turn: starting, until the engine says more
+        self._activity = "Starting…"
         # Prompts accepted from clients, with whether to show them in the conversation
         self._prompt_send: MemoryObjectSendStream[Tuple[str, bool]]
         self._prompt_receive: MemoryObjectReceiveStream[Tuple[str, bool]]
@@ -308,11 +312,12 @@ class WebUI:
     def _status_event(self) -> Status:
         """Return the current status of the session."""
         if self._status is None:
-            return Status(busy=self._busy)
+            return Status(busy=self._busy, activity=self._activity)
         status = self._status()
         return Status(
             model=status.model, connection=status.connection, input_tokens=status.input_tokens,
             output_tokens=status.output_tokens, tokens=status.tokens, busy=self._busy,
+            activity=self._activity,
         )
 
     def _broadcast_status(self) -> None:
@@ -341,6 +346,7 @@ class WebUI:
         :return: the prompt; the web interface never ends the session itself
         """
         self._busy = False
+        self._activity = ""
         self._broadcast_status()
         text, echo = await self._prompt_receive.receive()
         if echo:
@@ -409,10 +415,12 @@ class WebUI:
     # AgentUI: output
 
     def activity(self, text: str | None) -> None:
-        """Ignore the agent's activity outside turns: clients see that it is busy until it starts.
+        """Show what the agent is busy with outside a turn, e.g. starting, in the status.
 
-        :param text: description of the activity, or None
+        :param text: description of the activity, or None to clear it
         """
+        self._activity = text or ""
+        self._broadcast_status()
 
     def info(self, message: str) -> None:
         """Show an informational message."""

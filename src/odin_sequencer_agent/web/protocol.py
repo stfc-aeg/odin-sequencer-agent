@@ -158,6 +158,8 @@ class Status(_Message):
     tokens: str = ""
     #: True while the agent is working, when prompts are not accepted
     busy: bool
+    #: what the agent is busy with outside a turn, e.g. starting, or "" if nothing
+    activity: str = ""
 
 
 class Cleared(_Message):
