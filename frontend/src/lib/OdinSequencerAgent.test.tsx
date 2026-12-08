@@ -1,5 +1,5 @@
 import { OdinErrorContext, useError } from "@dssg/odin-react";
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -178,9 +178,101 @@ describe("AgentChat", () => {
       { type: "snapshot", version: 1, transcript: [], commands: [], status: idleStatus,
         example_prompts: ["List the sequences"] },
     ]);
-    render(<AgentChat session={session} />);
+    render(<AgentChat session={session} sidebar={false} />);
     await user.click(screen.getByRole("button", { name: "List the sequences" }));
     expect(sent).toEqual([{ type: "prompt", text: "List the sequences" }]);
+  });
+});
+
+const snapshot: ServerEvent = {
+  type: "snapshot",
+  version: 1,
+  transcript: [],
+  commands: [
+    { name: "help", help: "show the commands", arguments: [] },
+    { name: "approvals", help: "show what is allowed, or reset it", arguments: ["reset"] },
+  ],
+  status: idleStatus,
+  example_prompts: ["List the sequences"],
+};
+
+describe("AgentChat's sidebar", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the session's actions and example prompts", async () => {
+    const user = userEvent.setup();
+    const { session, sent } = fakeSession([snapshot]);
+    render(<AgentChat session={session} />);
+    const sidebar = within(screen.getByRole("complementary", { name: "Agent sidebar" }));
+    await user.click(sidebar.getByRole("button", { name: "New conversation" }));
+    await user.click(sidebar.getByRole("button", { name: "Reset approvals" }));
+    await user.click(sidebar.getByRole("button", { name: "List the sequences" }));
+    expect(sent).toEqual([
+      { type: "new_conversation" },
+      { type: "reset_approvals" },
+      { type: "prompt", text: "List the sequences" },
+    ]);
+  });
+
+  it("disables the actions while the agent is busy", () => {
+    const { session } = fakeSession([snapshot, { ...idleStatus, busy: true }]);
+    render(<AgentChat session={session} />);
+    const sidebar = within(screen.getByRole("complementary"));
+    expect(sidebar.getByRole("button", { name: "New conversation" })).toBeDisabled();
+    expect(sidebar.getByRole("button", { name: "Reset approvals" })).toBeDisabled();
+    expect(sidebar.getByRole("button", { name: "List the sequences" })).toBeDisabled();
+  });
+
+  it("puts a command in the prompt box, without sending it", async () => {
+    const user = userEvent.setup();
+    const { session, sent } = fakeSession([snapshot]);
+    render(<AgentChat session={session} />);
+    await user.click(screen.getByRole("button", { name: /\/approvals/ }));
+    expect(screen.getByLabelText("Prompt")).toHaveValue("/approvals ");
+    expect(screen.getByLabelText("Prompt")).toHaveFocus();
+    expect(sent).toEqual([]);
+  });
+
+  it("hides and shows, remembering it", async () => {
+    const user = userEvent.setup();
+    const { session } = fakeSession([snapshot]);
+    const { unmount } = render(<AgentChat session={session} />);
+    await user.click(screen.getByRole("button", { name: "Hide the sidebar" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    unmount();
+
+    render(<AgentChat session={session} />);
+    expect(screen.queryByRole("complementary")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show the sidebar" }));
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
+  });
+
+  it("is a drawer on narrow screens, closed after an action", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      // Used by react-bootstrap's Offcanvas
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+    const user = userEvent.setup();
+    const { session, sent } = fakeSession([snapshot]);
+    render(<AgentChat session={session} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show the sidebar" }));
+    const drawer = await screen.findByRole("dialog");
+    await user.click(within(drawer).getByRole("button", { name: "New conversation" }));
+    expect(sent).toEqual([{ type: "new_conversation" }]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("can be left out", () => {
+    const { session } = fakeSession([snapshot]);
+    render(<AgentChat session={session} sidebar={false} />);
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.queryByRole("button", { name: /sidebar/ })).toBeNull();
   });
 });
 

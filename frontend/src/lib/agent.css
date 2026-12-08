@@ -1,11 +1,72 @@
 /* Styles of the odin-sequencer agent chat. Colours come from Bootstrap's CSS variables, so that
    the chat follows the light and dark themes. */
 
+.osa-layout {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+
 .osa-chat {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
+}
+
+.osa-toolbar {
+  flex: 0 0 auto;
+  padding: 0.25rem 0.5rem 0;
+}
+
+.osa-sidebar-toggle {
+  padding: 0.25rem;
+  line-height: 1;
+  color: var(--bs-secondary-color);
+}
+
+.osa-sidebar-toggle:hover,
+.osa-sidebar-toggle:focus-visible {
+  color: var(--bs-emphasis-color);
+}
+
+.osa-sidebar-toggle svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.osa-sidebar {
+  flex: 0 0 16rem;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.75rem;
+  border-right: var(--bs-border-width) solid var(--bs-border-color);
+  background-color: var(--bs-tertiary-bg);
+}
+
+.osa-sidebar-content section + section {
+  margin-top: 1.25rem;
+}
+
+.osa-sidebar-content h2 {
+  margin-bottom: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--bs-secondary-color);
+}
+
+.osa-sidebar-content .list-group-item {
+  padding: 0.4rem 0.6rem;
+  font-size: 0.875rem;
+}
+
+.osa-command-help {
+  font-size: 0.8rem;
+  color: var(--bs-secondary-color);
 }
 
 .osa-transcript {

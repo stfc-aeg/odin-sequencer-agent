@@ -1,11 +1,14 @@
 import { useError } from "@dssg/odin-react";
+import { useCallback, useRef, useState } from "react";
 
 import "./agent.css";
 import { PromptInput } from "./components/PromptInput";
+import { Sidebar, SidebarPanel, SidebarToggle } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { Transcript } from "./components/Transcript";
 import { pendingQuestions } from "./session";
 import { useAgentSession, type AgentSession } from "./useAgentSession";
+import { useSidebar } from "./useSidebar";
 
 export interface OdinSequencerAgentProps {
   /**
@@ -13,45 +16,70 @@ export interface OdinSequencerAgentProps {
    * which is right when the agent serves the app itself.
    */
   url?: string;
+  /** whether to show the sidebar, with the session's actions and the commands; by default true */
+  sidebar?: boolean;
 }
 
 /**
- * A chat with the odin-sequencer agent: the conversation, a prompt box and the session status.
+ * A chat with the odin-sequencer agent: the conversation, a prompt box and the session status,
+ * beside a sidebar with the session's actions, example prompts and commands.
  *
  * It fills the height of its container, so give the container a height. Errors in the connection
  * are reported to odin-react's error context, so render it inside an OdinErrorContext.
  */
-export function OdinSequencerAgent({ url }: OdinSequencerAgentProps) {
+export function OdinSequencerAgent({ url, sidebar = true }: OdinSequencerAgentProps) {
   const { setError } = useError();
   const session = useAgentSession({ url, onError: setError });
-  return <AgentChat session={session} />;
+  return <AgentChat session={session} sidebar={sidebar} />;
 }
 
 /** The chat, given a session: for apps that call useAgentSession themselves. */
-export function AgentChat({ session }: { session: AgentSession }) {
+export function AgentChat({ session, sidebar = true }: { session: AgentSession; sidebar?: boolean }) {
   const { state, connection } = session;
   const open = connection === "open";
   const { busy } = state.status;
+  const panel = useSidebar();
+  const [draft, setDraft] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const editPrompt = useCallback((text: string) => {
+    setDraft(text);
+    input.current?.focus();
+  }, []);
   return (
-    <div className="osa-chat">
-      <Transcript
-        items={state.items}
-        actions={session}
-        disabled={!open}
-        examplePrompts={state.examplePrompts}
-        onExample={busy ? undefined : session.sendPrompt}
-      />
-      <PromptInput
-        canSend={open && !busy}
-        canStop={open && busy && !state.status.activity}
-        onSend={session.sendPrompt}
-        onStop={session.cancel}
-      />
-      <StatusBar
-        status={state.status}
-        connection={connection}
-        waiting={pendingQuestions(state).length > 0}
-      />
+    <div className="osa-layout">
+      {sidebar ? (
+        <SidebarPanel state={panel}>
+          <Sidebar session={session} onCommand={editPrompt} onDone={panel.close} />
+        </SidebarPanel>
+      ) : null}
+      <div className="osa-chat">
+        {sidebar ? (
+          <div className="osa-toolbar">
+            <SidebarToggle state={panel} />
+          </div>
+        ) : null}
+        <Transcript
+          items={state.items}
+          actions={session}
+          disabled={!open}
+          examplePrompts={state.examplePrompts}
+          onExample={busy ? undefined : session.sendPrompt}
+        />
+        <PromptInput
+          text={draft}
+          onTextChange={setDraft}
+          canSend={open && !busy}
+          canStop={open && busy && !state.status.activity}
+          onSend={session.sendPrompt}
+          onStop={session.cancel}
+          inputRef={input}
+        />
+        <StatusBar
+          status={state.status}
+          connection={connection}
+          waiting={pendingQuestions(state).length > 0}
+        />
+      </div>
     </div>
   );
 }

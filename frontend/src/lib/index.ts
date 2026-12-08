@@ -8,6 +8,7 @@
 
 export { AgentChat, OdinSequencerAgent } from "./OdinSequencerAgent";
 export type { OdinSequencerAgentProps } from "./OdinSequencerAgent";
+export { Sidebar } from "./components/Sidebar";
 export { defaultUrl, useAgentSession } from "./useAgentSession";
 export type { AgentSession, AgentSessionOptions, ConnectionState } from "./useAgentSession";
 export { initialState, pendingQuestions, reduce, runningStep } from "./session";
