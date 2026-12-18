@@ -68,10 +68,11 @@ class Web:
 
 
 @contextmanager
-def web_session(responses, tools=(), state="idle", **app_options):
+def web_session(responses, tools=(), state="idle", free_tools=(), client=None, **app_options):
     """Run the agent's prompt loop with a WebUI, yielding a Web.
 
-    Tools in tools need approval. The fake client reports the given execution state.
+    Tools in tools need approval, and those in free_tools don't. The fake client reports the given
+    execution state, unless another client is given.
     """
     ui = WebUI(example_prompts=["List the sequences"])
     model = FakeModel(seen=[], responses=responses)
@@ -79,13 +80,15 @@ def web_session(responses, tools=(), state="idle", **app_options):
         interrupt_on={tool.name: {"allowed_decisions": ["approve", "reject"]} for tool in tools},
         interrupt_mode="per_call",
     )] if tools else []
-    agent = create_agent(model, tools=list(tools), checkpointer=InMemorySaver(),
+    agent = create_agent(model, tools=[*tools, *free_tools], checkpointer=InMemorySaver(),
                          middleware=middleware)
-    session = ChatSession(agent, FakeClient(state), ui, model="p:m", connection="stdio")
-    with TestClient(create_app(ui, **app_options)) as client, ExitStack() as sockets:
-        future = client.portal.start_task_soon(engine.prompt_loop, session)
+    client = client or FakeClient(state)
+    session = ChatSession(agent, client, ui, model="p:m", connection="stdio")
+    engine.offer_commands(ui)  # as run_session does before startup
+    with TestClient(create_app(ui, **app_options)) as test_client, ExitStack() as sockets:
+        future = test_client.portal.start_task_soon(engine.prompt_loop, session)
         try:
-            yield Web(client, session, sockets)
+            yield Web(test_client, session, sockets)
         finally:
             future.cancel()
 
@@ -219,6 +222,90 @@ def test_cancel_while_tool_runs_offers_abort_and_repairs():
         prompt(websocket, "again")
         events = receive_until(websocket, of_type("turn_end"))
         assert reply_text(events) == "after cancel"
+
+
+def sequence_tool_aborted_by(client):
+    """Return a tool that waits like a running sequence until the client is asked to abort it."""
+    @lc_tool
+    async def execute_sequence() -> str:
+        """Run a sequence until it is aborted."""
+        with anyio.fail_after(5):
+            while ("abort_sequence", {}) not in client.calls:
+                await anyio.sleep(0.01)
+        return '{"state": "aborted"}'
+
+    return execute_sequence
+
+
+@pytest.mark.parametrize("request_abort", [
+    pytest.param({"type": "abort_sequence"}, id="message"),
+    pytest.param({"type": "prompt", "text": "/abort"}, id="typed"),
+])
+def test_abort_during_turn_leaves_turn_running(request_abort):
+    """Test that an abort during a turn aborts the sequence without confirmation or cancelling.
+
+    The turn carries on, so that the agent gets the sequence's outcome and reports it.
+    """
+    client = FakeClient("running")
+    tool = sequence_tool_aborted_by(client)
+    with web_session([call(tool), AIMessage("It was aborted.")], free_tools=[tool],
+                     client=client) as web:
+        websocket, _ = web.connect()
+        prompt(websocket, "run it")
+        receive_until(websocket, of_type("tool_call"))
+
+        websocket.send_json(request_abort)
+        events = receive_until(websocket, of_type("turn_end"))
+        messages = [e["text"] for e in events if e["type"] == "message"]
+        assert messages == ["Aborting the sequence…", "Sequence execution aborted"]
+        assert {"type": "tool_result", "content": '{"state": "aborted"}', "error": False} in events
+        assert reply_text(events) == "It was aborted."
+        # Not shown as a prompt, which would split the reply, and nothing confirmed or cancelled
+        assert not [e for e in events if e["type"] in ("user_prompt", "confirm_request")]
+        assert client.calls == [("abort_sequence", {})]
+
+
+def test_failed_abort_during_turn_is_shown_and_turn_continues():
+    """Test that an abort that fails is shown as an error, without ending the turn."""
+    client = FakeClient("running", results={"abort_sequence": RuntimeError("no sequencer")})
+    tool = sequence_tool_aborted_by(client)
+    with web_session([call(tool), AIMessage("Finished.")], free_tools=[tool],
+                     client=client) as web:
+        websocket, _ = web.connect()
+        prompt(websocket, "run it")
+        receive_until(websocket, of_type("tool_call"))
+        websocket.send_json({"type": "abort_sequence"})
+        events = receive_until(websocket, of_type("turn_end"))
+        assert {"type": "message", "level": "error",
+                "text": "Failed to abort the sequence: no sequencer"} in events
+        assert reply_text(events) == "Finished."
+
+
+def test_abort_when_idle_asks_first_and_is_refused_during_a_command():
+    """Test that an abort request outside a turn runs /abort, which asks for confirmation.
+
+    While that command waits for the answer, another abort request is refused.
+    """
+    with web_session([]) as web:
+        websocket, _ = web.connect()
+        websocket.send_json({"type": "abort_sequence"})
+        events = receive_until(websocket, of_type("confirm_request"))
+        assert "user_prompt" not in [e["type"] for e in events]
+        request = events[-1]
+        assert request["question"] == "Abort the running sequence?"
+
+        websocket.send_json({"type": "abort_sequence"})
+        assert receive_until(websocket, of_type("message"))[-1] == {
+            "type": "message", "level": "error",
+            "text": "The agent is busy: wait for it to finish, or press Stop.",
+        }
+
+        websocket.send_json({"type": "confirm_response", "id": request["id"], "confirmed": True})
+        events = receive_until(websocket, idle)
+        assert [e["title"] for e in events if e["type"] == "fields"] == ["Execution status"]
+        assert web.session.client.calls == [
+            ("abort_sequence", {}), ("get_execution_status", {"wait_s": 0}),
+        ]
 
 
 def test_cancel_during_approval():

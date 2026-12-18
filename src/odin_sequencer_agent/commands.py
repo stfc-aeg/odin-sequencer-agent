@@ -153,8 +153,43 @@ async def abort(session: ChatSession, args: list[str]) -> None:
     if not await session.ui.confirm("Abort the running sequence?"):
         session.ui.info("Not aborted.")
         return
+    await abort_and_report(session)
+
+
+async def abort_and_report(session: ChatSession) -> None:
+    """Abort the running sequence outside a turn, then show the execution's outcome.
+
+    Outside a turn, no tool call of the agent's reports the outcome, so it is shown here.
+
+    :param session: chat session
+    :raises ToolError: if a tool call fails
+    """
     result = await call_tool_data(session.client, "abort_sequence")
     session.ui.info(result.get("message", "Abort requested."))
+    # The server waits for the sequence to stop before replying, so its outcome is known now,
+    # unless the sequence doesn't check for abort requests
+    await show_status(session, [])
+
+
+async def abort_when_requested(session: ChatSession) -> None:
+    """Abort the running sequence whenever the user asks during a turn, without confirmation.
+
+    The turn carries on: the agent's call waiting for the sequence returns its outcome, which the
+    agent reports. Errors are shown rather than raised, so that they don't end the turn.
+
+    :param session: chat session
+    """
+    ui = session.ui
+    while True:
+        await ui.wait_for_abort()
+        ui.info("Aborting the sequence…")
+        try:
+            result = await call_tool_data(session.client, "abort_sequence")
+        except Exception as e:  # noqa: BLE001 - shown to the user, and the turn continues
+            logger.debug("Abort failed", exc_info=True)
+            ui.error(f"Failed to abort the sequence: {e}")
+            continue
+        ui.info(result.get("message", "Abort requested."))
 
 
 async def approvals(session: ChatSession, args: list[str]) -> None:
@@ -193,7 +228,9 @@ COMMANDS: dict[str, SlashCommand] = {
                      "(e.g. '*add*')", show_sequences),
         SlashCommand("status", "/status", "show the status of the current or last sequence",
                      show_status),
-        SlashCommand("abort", "/abort", "abort the running sequence", abort),
+        SlashCommand("abort", "/abort",
+                     "abort the running sequence (in the web interface, also while the agent "
+                     "is working)", abort),
         SlashCommand("approvals", "/approvals [reset]",
                      "show what is allowed without asking, or reset it", approvals, ("reset",)),
         SlashCommand("clear", "/clear", "start a new conversation", clear),

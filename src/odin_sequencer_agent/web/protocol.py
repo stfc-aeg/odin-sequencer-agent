@@ -243,6 +243,16 @@ class CancelMessage(_Message):
     type: Literal["cancel"]
 
 
+class AbortSequence(_Message):
+    """A request to abort the running sequence.
+
+    During a turn, the sequence is aborted without confirmation and the turn carries on, so that
+    the agent reports the outcome. Otherwise the agent asks for confirmation, as for /abort.
+    """
+
+    type: Literal["abort_sequence"]
+
+
 class NewConversation(_Message):
     """A request to start a new conversation, clearing the transcript."""
 
@@ -258,8 +268,8 @@ class ResetApprovals(_Message):
 #: any message sent by a client
 ClientMessage = Annotated[
     Union[
-        PromptMessage, ApprovalResponse, ConfirmResponse, CancelMessage, NewConversation,
-        ResetApprovals,
+        PromptMessage, ApprovalResponse, ConfirmResponse, CancelMessage, AbortSequence,
+        NewConversation, ResetApprovals,
     ],
     Field(discriminator="type"),
 ]

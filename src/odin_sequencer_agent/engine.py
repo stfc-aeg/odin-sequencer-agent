@@ -15,6 +15,7 @@ odin-sequencer-agent[vertex].
 Tim Nicholls, STFC Detector Systems Software Group.
 """
 
+import functools
 import logging
 import sys
 import threading
@@ -38,7 +39,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from .approvals import describe_tool_call, needs_approval
-from .commands import available_commands, run_command
+from .commands import abort_and_report, abort_when_requested, available_commands, run_command
 from .config import McpAgentConfig
 from .frontend import AgentUI, TurnInterrupted
 from .session import ChatSession, TokenUsage, call_tool_data, run_cancellable
@@ -283,9 +284,11 @@ async def chat_turn(session: ChatSession, prompt: str) -> None:
     """Send one prompt, allowing the user to cancel the turn, e.g. with Ctrl-C.
 
     If the turn is cancelled, the conversation is repaired so that it can continue, and the user
-    is offered the chance to abort a sequence left running.
+    is offered the chance to abort a sequence left running. The user can also abort a sequence
+    during the turn without cancelling it, where the interface allows.
     """
-    if await run_cancellable(session.ui, run_turn, session, prompt):
+    abort_watcher = functools.partial(abort_when_requested, session)
+    if await run_cancellable(session.ui, run_turn, session, prompt, watchers=[abort_watcher]):
         session.ui.warning("Cancelled.")
         await repair_after_cancel(session)
         await offer_abort(session)
@@ -350,12 +353,10 @@ async def offer_abort(session: ChatSession) -> None:
         return
 
     try:
-        result = await call_tool_data(session.client, "abort_sequence")
+        await abort_and_report(session)
     except Exception as e:
         logger.debug("Abort failed", exc_info=True)
         ui.error(f"Failed to abort the sequence: {e}")
-        return
-    ui.info(result.get("message", "Abort requested."))
 
 
 def start_in_thread(func: Callable[..., T], *args: Any) -> Future[T]:
@@ -403,6 +404,9 @@ async def run_session(config: McpAgentConfig, ui: AgentUI) -> None:
     :param config: agent configuration
     :param ui: user interface
     """
+    # The commands are offered from the start, so that web clients connecting during startup get
+    # them in their snapshot
+    offer_commands(ui)
     ui.activity(f"Loading model {config.model} and connecting to the MCP server…")
     try:
         # Creating the model imports its provider's packages and may load credentials, which
@@ -433,15 +437,22 @@ async def run_session(config: McpAgentConfig, ui: AgentUI) -> None:
         ui.activity(None)
 
 
+def offer_commands(ui: AgentUI) -> None:
+    """Give the user interface the slash commands to offer, e.g. for completion.
+
+    :param ui: user interface
+    """
+    ui.set_commands(
+        {name: (c.help, c.arguments) for name, c in available_commands(ui).items()}
+    )
+
+
 async def prompt_loop(session: ChatSession) -> None:
     """Read and answer the user's prompts and slash commands until the user exits.
 
     :param session: the chat session, with its agent, MCP client and user interface
     """
     ui = session.ui
-    ui.set_commands(
-        {name: (c.help, c.arguments) for name, c in available_commands(ui).items()}
-    )
     ui.set_status(session.status)
     ui.info(ui.welcome_text)
 

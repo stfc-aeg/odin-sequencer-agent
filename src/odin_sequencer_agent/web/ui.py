@@ -31,6 +31,7 @@ from pydantic import BaseModel, ValidationError
 from ..approvals import ToolCallDescription, format_call
 from ..frontend import Review, SessionStatus, TurnInterrupted
 from .protocol import (
+    AbortSequence,
     ApprovalRequest,
     ApprovalResponse,
     CancelMessage,
@@ -170,6 +171,8 @@ class WebUI:
         self._requests: Dict[str, _Request] = {}
         self._request_ids = itertools.count(1)
         self._cancel: Optional[anyio.Event] = None
+        # Set by a client to abort the running sequence, while a turn waits for such a request
+        self._abort: Optional[anyio.Event] = None
 
     # Clients
 
@@ -222,6 +225,8 @@ class WebUI:
             self._answer(connection, message.id, "confirm", message.confirmed)
         elif isinstance(message, CancelMessage):
             self._cancel_turn()
+        elif isinstance(message, AbortSequence):
+            self._request_abort(connection)
         elif isinstance(message, NewConversation):
             self._accept_prompt(connection, "/clear", echo=False)
         elif isinstance(message, ResetApprovals):
@@ -244,6 +249,9 @@ class WebUI:
             )
             return
         if self._busy:
+            if text.split()[0].lower() == "/abort":
+                self._request_abort(connection)
+                return
             self._send_error(
                 connection, "The agent is busy: wait for it to finish, or press Stop."
             )
@@ -274,6 +282,22 @@ class WebUI:
             self._send_error(connection, "That question has already been answered.")
             return
         request.resolve(answer)
+
+    def _request_abort(self, connection: Connection) -> None:
+        """Abort the running sequence: straight away during a turn, otherwise as /abort does.
+
+        :param connection: the client that asked, to which an error is sent if the agent is busy
+                           with something that can't be interrupted by an abort, e.g. a command
+        """
+        if self._abort is not None:
+            # Not shown in the conversation: during a turn, a prompt would split the reply
+            self._abort.set()
+        elif self._busy:
+            self._send_error(
+                connection, "The agent is busy: wait for it to finish, or press Stop."
+            )
+        else:
+            self._accept_prompt(connection, "/abort", echo=False)
 
     def _cancel_turn(self) -> None:
         """Cancel the current turn, and any questions being asked."""
@@ -347,6 +371,8 @@ class WebUI:
         """
         self._busy = False
         self._activity = ""
+        # Any turn has ended, so an abort request now goes through /abort
+        self._abort = None
         self._broadcast_status()
         text, echo = await self._prompt_receive.receive()
         if echo:
@@ -411,6 +437,21 @@ class WebUI:
         finally:
             if self._cancel is event:
                 self._cancel = None
+
+    async def wait_for_abort(self) -> None:
+        """Return when a client asks to abort the running sequence during a turn.
+
+        A request while the abort is being made, e.g. a second click, is ignored, since the event
+        stays set until the next wait or the end of the turn.
+        """
+        event = self._abort = anyio.Event()
+        try:
+            await event.wait()
+        except BaseException:
+            # Cancelled at the end of the turn: later requests go through /abort
+            if self._abort is event:
+                self._abort = None
+            raise
 
     # AgentUI: output
 

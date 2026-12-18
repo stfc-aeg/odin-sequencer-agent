@@ -289,6 +289,10 @@ class TerminalUI:
             # default behaviour of stopping the agent
             await anyio.sleep_forever()
 
+    async def wait_for_abort(self) -> None:
+        """Never return: the terminal doesn't read input during a turn, so Ctrl-C is used."""
+        await anyio.sleep_forever()
+
     # Output outside turns
 
     def activity(self, text: str | None) -> None:

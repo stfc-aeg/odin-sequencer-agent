@@ -10,7 +10,7 @@ Tim Nicholls, STFC Detector Systems Software Group.
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Coroutine, Mapping, Sequence
 
 import anyio
 from fastmcp.client import Client
@@ -118,12 +118,19 @@ async def cancel_when_requested(ui: AgentUI, scope: anyio.CancelScope) -> None:
     scope.cancel()
 
 
-async def run_cancellable(ui: AgentUI, func: Callable[..., Awaitable[Any]], *args: Any) -> bool:
+async def run_cancellable(
+    ui: AgentUI,
+    func: Callable[..., Awaitable[Any]],
+    *args: Any,
+    watchers: Sequence[Callable[[], Coroutine[Any, Any, Any]]] = (),
+) -> bool:
     """Run work that the user can cancel, either while it runs or when asked a question.
 
     :param ui: user interface, which says when the user asks to cancel
     :param func: async function to run
     :param args: arguments of the function
+    :param watchers: async functions run alongside the work until it ends, e.g. to act on the
+                     user's requests during it. They must not raise
     :return: True if the user cancelled the work
     :raises Exception: any error raised by the function
     """
@@ -131,6 +138,8 @@ async def run_cancellable(ui: AgentUI, func: Callable[..., Awaitable[Any]], *arg
     with anyio.CancelScope() as scope:
         async with anyio.create_task_group() as task_group:
             task_group.start_soon(cancel_when_requested, ui, scope)
+            for watcher in watchers:
+                task_group.start_soon(watcher)
             # Errors are caught here, rather than leaving the task group, which would wrap them
             # in an exception group
             try:

@@ -35,6 +35,7 @@ from odin_sequencer_agent.terminal import (
     make_history,
     split_complete_blocks,
 )
+from odin_sequencer_agent.web.ui import WebUI
 
 from .fakes import FakeClient, FakeModel
 
@@ -304,8 +305,10 @@ async def test_sigint_during_tool_cancels_turn_and_offers_abort(capsys, monkeypa
         await engine.chat_turn(session, "go")
     assert "Cancelled." in capsys.readouterr().out
     assert "Sequence 'slow_seq' is still running" in questions[-1]
+    # After aborting, the outcome is shown
     assert session.client.calls == [
         ("get_execution_status", {"wait_s": 0}), ("abort_sequence", {}),
+        ("get_execution_status", {"wait_s": 0}),
     ]
     monkeypatch.setattr(sys.modules[__name__], "SEND_SIGINT", False)
     await check_repaired(session, model)
@@ -513,12 +516,14 @@ def test_status_fields_running_and_failed():
 
 @pytest.mark.parametrize("answer, aborted", [("y", True), ("n", False), (None, False)])
 def test_command_abort(capsys, answer, aborted):
-    """Test that /abort aborts the sequence only if the user confirms."""
+    """Test that /abort aborts the sequence only if the user confirms, then shows the outcome."""
     session = command_session(answers=[answer])
     run_command(session, "/abort")
-    assert (session.client.calls == [("abort_sequence", {})]) is aborted
+    expected = [("abort_sequence", {}), ("get_execution_status", {"wait_s": 0})]
+    assert session.client.calls == (expected if aborted else [])
     out = capsys.readouterr().out
     assert ("Sequence execution aborted" in out) is aborted
+    assert ("Execution status" in out) is aborted
 
 
 def test_command_approvals(capsys):
@@ -782,6 +787,26 @@ def test_run_session_reports_startup(fake_startup):
     assert [tool.name for tool in session.tools] == ["status", "run"]
     assert (session.model, session.connection) == ("a:b", "h")
     assert session.agent is not None
+
+
+def test_run_session_offers_commands_during_startup(fake_startup):
+    """Test that a web client connecting while the agent starts gets the commands."""
+    ui = WebUI()
+    snapshots = []
+    show_activity = ui.activity
+
+    def activity(text):
+        if text and not snapshots:
+            snapshots.append(ui.snapshot())  # a client connecting during startup
+        show_activity(text)
+
+    ui.activity = activity
+    anyio.run(engine.run_session, STARTUP_CONFIG, ui)
+
+    [snapshot] = snapshots
+    names = [command["name"] for command in snapshot["commands"]]
+    assert "help" in names
+    assert "exit" not in names
 
 
 def test_run_session_model_error(fake_startup, monkeypatch):

@@ -95,6 +95,13 @@ class AgentUI(Protocol):
     async def wait_for_cancel(self) -> None:
         """Return when the user asks to cancel the current turn, e.g. by pressing Ctrl-C."""
 
+    async def wait_for_abort(self) -> None:
+        """Return when the user asks to abort the running sequence during a turn.
+
+        Unlike cancelling, this leaves the turn running, so that the agent sees and reports the
+        sequence's outcome. Interfaces that can't take input during a turn never return.
+        """
+
     # Output outside turns
 
     def activity(self, text: str | None) -> None:
