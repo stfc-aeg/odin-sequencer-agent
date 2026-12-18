@@ -20,7 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from odin_sequencer_agent import app, cli, engine
 from odin_sequencer_agent.config import McpAgentConfig
-from odin_sequencer_agent.session import ChatSession
+from odin_sequencer_agent.session import AbortNotes, ChatSession
 from odin_sequencer_agent.web import protocol, server
 from odin_sequencer_agent.web.server import create_app, origin_allowed
 from odin_sequencer_agent.web.ui import WebUI, content_text
@@ -76,14 +76,16 @@ def web_session(responses, tools=(), state="idle", free_tools=(), client=None, *
     """
     ui = WebUI(example_prompts=["List the sequences"])
     model = FakeModel(seen=[], responses=responses)
+    abort_notes = AbortNotes()
     middleware = [HumanInTheLoopMiddleware(
         interrupt_on={tool.name: {"allowed_decisions": ["approve", "reject"]} for tool in tools},
         interrupt_mode="per_call",
     )] if tools else []
     agent = create_agent(model, tools=[*tools, *free_tools], checkpointer=InMemorySaver(),
-                         middleware=middleware)
+                         middleware=[*middleware, engine.AbortNoteMiddleware(abort_notes)])
     client = client or FakeClient(state)
-    session = ChatSession(agent, client, ui, model="p:m", connection="stdio")
+    session = ChatSession(agent, client, ui, model="p:m", connection="stdio",
+                          abort_notes=abort_notes)
     engine.offer_commands(ui)  # as run_session does before startup
     with TestClient(create_app(ui, **app_options)) as test_client, ExitStack() as sockets:
         future = test_client.portal.start_task_soon(engine.prompt_loop, session)
@@ -116,6 +118,11 @@ def idle(event):
 def prompt(websocket, text):
     """Send a prompt."""
     websocket.send_json({"type": "prompt", "text": text})
+
+
+def sent_messages(session):
+    """Return the messages of the session's conversation, as sent to the model."""
+    return session.agent.get_state(session.run_config).values["messages"]
 
 
 def reply_text(events):
@@ -232,21 +239,49 @@ def sequence_tool_aborted_by(client):
         with anyio.fail_after(5):
             while ("abort_sequence", {}) not in client.calls:
                 await anyio.sleep(0.01)
+        client.tool_returned = True
         return '{"state": "aborted"}'
 
     return execute_sequence
 
 
+class SlowAbortClient(FakeClient):
+    """Client whose abort replies only after the sequence's tool call has returned.
+
+    The MCP server replies to abort_sequence once the sequence has stopped, which is also when a
+    call waiting for the sequence returns, so the reply often comes second.
+    """
+
+    tool_returned = False
+
+    async def call_tool(self, name, args):
+        """Record the call, but reply to an abort only after the tool call has returned."""
+        if name == "abort_sequence":
+            self.calls.append((name, args))
+            with anyio.fail_after(5):
+                while not self.tool_returned:
+                    await anyio.sleep(0.01)
+            # Time for the result to pass back through the agent's middleware
+            await anyio.sleep(0.2)
+            self.calls.pop()
+        return await super().call_tool(name, args)
+
+
+@pytest.mark.parametrize("client_class", [
+    pytest.param(FakeClient, id="quick-reply"),
+    pytest.param(SlowAbortClient, id="reply-after-result"),
+])
 @pytest.mark.parametrize("request_abort", [
     pytest.param({"type": "abort_sequence"}, id="message"),
     pytest.param({"type": "prompt", "text": "/abort"}, id="typed"),
 ])
-def test_abort_during_turn_leaves_turn_running(request_abort):
+def test_abort_during_turn_leaves_turn_running(request_abort, client_class):
     """Test that an abort during a turn aborts the sequence without confirmation or cancelling.
 
-    The turn carries on, so that the agent gets the sequence's outcome and reports it.
+    The turn carries on, so that the agent gets the sequence's outcome and reports it, told that
+    the user asked, however the abort's reply and the tool's result are ordered.
     """
-    client = FakeClient("running")
+    client = client_class("running")
     tool = sequence_tool_aborted_by(client)
     with web_session([call(tool), AIMessage("It was aborted.")], free_tools=[tool],
                      client=client) as web:
@@ -257,8 +292,18 @@ def test_abort_during_turn_leaves_turn_running(request_abort):
         websocket.send_json(request_abort)
         events = receive_until(websocket, of_type("turn_end"))
         messages = [e["text"] for e in events if e["type"] == "message"]
-        assert messages == ["Aborting the sequence…", "Sequence execution aborted"]
-        assert {"type": "tool_result", "content": '{"state": "aborted"}', "error": False} in events
+        # A slow reply may come after the fake model's instant reply has ended the turn
+        expected = ["Aborting the sequence…", "Sequence execution aborted"]
+        assert messages == (expected if client_class is FakeClient else expected[:1])
+        # The agent is told that the user asked, with the result of the call that was waiting
+        result = next(e for e in events if e["type"] == "tool_result")
+        assert result["content"] == (
+            '{"state": "aborted"}\n\nNote from the agent\'s interface: during your reply, the '
+            "user asked to abort the running sequence, using the agent's interface rather than "
+            "asking you."
+        )
+        assert sent_messages(web.session)[2].content == result["content"]
+        assert not web.session.abort_notes.notes
         assert reply_text(events) == "It was aborted."
         # Not shown as a prompt, which would split the reply, and nothing confirmed or cancelled
         assert not [e for e in events if e["type"] in ("user_prompt", "confirm_request")]
@@ -278,6 +323,8 @@ def test_failed_abort_during_turn_is_shown_and_turn_continues():
         events = receive_until(websocket, of_type("turn_end"))
         assert {"type": "message", "level": "error",
                 "text": "Failed to abort the sequence: no sequencer"} in events
+        # Not aborted by the user, so no note
+        assert {"type": "tool_result", "content": '{"state": "aborted"}', "error": False} in events
         assert reply_text(events) == "Finished."
 
 
@@ -306,6 +353,30 @@ def test_abort_when_idle_asks_first_and_is_refused_during_a_command():
         assert web.session.client.calls == [
             ("abort_sequence", {}), ("get_execution_status", {"wait_s": 0}),
         ]
+
+
+def test_abort_between_turns_is_told_to_the_agent_with_the_next_prompt():
+    """Test that the agent is told of a sequence the user aborted between turns.
+
+    The note goes ahead of the next prompt in the message sent to the model, and the transcript
+    shows the prompt as typed.
+    """
+    with web_session([AIMessage("You aborted it.")], state="aborted") as web:
+        websocket, _ = web.connect()
+        prompt(websocket, "/abort")
+        request = receive_until(websocket, of_type("confirm_request"))[-1]
+        websocket.send_json({"type": "confirm_response", "id": request["id"], "confirmed": True})
+        receive_until(websocket, idle)
+
+        prompt(websocket, "What happened to that run?")
+        events = receive_until(websocket, of_type("turn_end"))
+        assert {"type": "user_prompt", "text": "What happened to that run?"} in events
+        assert sent_messages(web.session)[0].content == (
+            "Note from the agent's interface: between your replies, the user aborted sequence "
+            "'slow_seq' using the agent's interface, and its state is now aborted.\n\n"
+            "What happened to that run?"
+        )
+        assert not web.session.abort_notes.notes
 
 
 def test_cancel_during_approval():

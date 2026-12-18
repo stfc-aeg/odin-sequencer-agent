@@ -22,7 +22,7 @@ import threading
 import time
 import warnings
 from concurrent.futures import Future
-from typing import Any, Callable, TypeVar
+from typing import Any, Awaitable, Callable, TypeVar
 from urllib.parse import urlparse
 
 import anyio.to_thread
@@ -30,7 +30,8 @@ from fastmcp.client import Client
 from fastmcp.client.elicitation import ElicitResult
 from fastmcp.client.transports import StdioTransport
 from langchain.agents import create_agent
-from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain.agents.middleware import AgentMiddleware, HumanInTheLoopMiddleware
+from langchain.agents.middleware.types import ToolCallRequest
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
@@ -42,7 +43,7 @@ from .approvals import describe_tool_call, needs_approval
 from .commands import abort_and_report, abort_when_requested, available_commands, run_command
 from .config import McpAgentConfig
 from .frontend import AgentUI, TurnInterrupted
-from .session import ChatSession, TokenUsage, call_tool_data, run_cancellable
+from .session import AbortNotes, ChatSession, TokenUsage, call_tool_data, run_cancellable
 
 # The MCP adapter warns on import that it is a beta API, which is not useful to the user
 with warnings.catch_warnings():
@@ -57,6 +58,9 @@ SYSTEM = (
 )
 
 EXIT_COMMANDS = {"exit", "quit"}
+
+# Tools that report the outcome of a sequence, to whose results notes of the user's aborts are added
+SEQUENCE_TOOLS = {"execute_sequence", "get_execution_status"}
 
 # Content of the result recorded for a tool call that was cancelled by the user
 CANCELLED_CONTENT = "Cancelled by the user before it completed"
@@ -153,12 +157,59 @@ async def list_server_tools(adapter: MCPAdapter) -> tuple[list[BaseTool], str | 
     return tools, instructions
 
 
-def create_chat_agent(llm: BaseChatModel, tools: list[BaseTool], instructions: str | None) -> Any:
+class AbortNoteMiddleware(AgentMiddleware):
+    """Add notes of the user's aborts to the results of tool calls reporting a sequence's outcome.
+
+    The interface aborts a sequence by calling the MCP server directly, so without a note the
+    agent sees the sequence aborted without knowing why, and blames something else. The note is
+    added to the next result of execute_sequence or get_execution_status: usually the call that
+    was waiting for the sequence when the user aborted it.
+    """
+
+    def __init__(self, notes: AbortNotes) -> None:
+        """Initialise the middleware.
+
+        :param notes: notes of the user's aborts, shared with the chat session
+        """
+        super().__init__()
+        self.notes = notes
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
+    ) -> ToolMessage | Command:
+        """Run the tool call, adding any pending notes to its result if it reports a sequence."""
+        result = await handler(request)
+        if isinstance(result, ToolMessage) and request.tool_call["name"] in SEQUENCE_TOOLS:
+            note = self.notes.take()
+            if note:
+                add_text(result, note)
+        return result
+
+
+def add_text(message: ToolMessage, text: str) -> None:
+    """Add a paragraph of text to the end of a message's content.
+
+    :param message: the message, changed in place
+    :param text: text to add
+    """
+    if isinstance(message.content, str):
+        message.content = f"{message.content}\n\n{text}" if message.content else text
+    else:
+        message.content = [*message.content, {"type": "text", "text": text}]
+
+
+def create_chat_agent(
+    llm: BaseChatModel, tools: list[BaseTool], instructions: str | None, abort_notes: AbortNotes
+) -> Any:
     """Create the agent from the chat model and the MCP server's tools and instructions.
 
     :param llm: chat model to use
     :param tools: the MCP server's tools
     :param instructions: instructions published by the MCP server, if any
+    :param abort_notes: notes of the user's aborts, shared with the chat session, to add to the
+                        results of tool calls reporting a sequence's outcome
     :return: the agent
     """
     system_prompt = f"{SYSTEM}\n\nServer instructions:\n{instructions}" if instructions else SYSTEM
@@ -179,7 +230,7 @@ def create_chat_agent(llm: BaseChatModel, tools: list[BaseTool], instructions: s
         llm,
         tools=tools,
         system_prompt=system_prompt,
-        middleware=[approval],
+        middleware=[approval, AbortNoteMiddleware(abort_notes)],
         checkpointer=InMemorySaver(),
     )
 
@@ -265,7 +316,10 @@ async def run_turn(session: ChatSession, prompt: str) -> None:
     :raises TurnInterrupted: if the user cancelled the turn when asked for approval
     """
     agent, config = session.agent, session.run_config
-    run_input: Any = {"messages": [{"role": "user", "content": prompt}]}
+    # Aborts the agent hasn't been told about yet, e.g. made between turns, go ahead of the prompt
+    note = session.abort_notes.take()
+    content = f"{note}\n\n{prompt}" if note else prompt
+    run_input: Any = {"messages": [{"role": "user", "content": content}]}
     while True:
         await run_until_paused(session, run_input)
         interrupts = (await agent.aget_state(config)).interrupts
@@ -421,7 +475,8 @@ async def run_session(config: McpAgentConfig, ui: AgentUI) -> None:
 
             llm = await anyio.to_thread.run_sync(llm_future.result, abandon_on_cancel=True)
             ui.info(f"Using model {config.model}.")
-            agent = create_chat_agent(llm, tools, instructions)
+            abort_notes = AbortNotes()
+            agent = create_chat_agent(llm, tools, instructions, abort_notes)
 
             # The adapter was given a single client, so it doesn't make a group of them
             client = adapter.client
@@ -429,7 +484,7 @@ async def run_session(config: McpAgentConfig, ui: AgentUI) -> None:
                 raise TypeError(f"Expected an MCP client, not {type(client).__name__}")
             session = ChatSession(
                 agent, client, ui, tools=tools, model=config.model,
-                connection=short_connection(config),
+                connection=short_connection(config), abort_notes=abort_notes,
             )
             ui.activity(None)
             await prompt_loop(session)

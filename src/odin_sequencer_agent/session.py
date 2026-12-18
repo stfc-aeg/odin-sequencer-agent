@@ -52,6 +52,48 @@ class TokenUsage:
 
 
 @dataclass
+class AbortNotes:
+    """Aborts the user made through the interface, which the agent hasn't been told about yet.
+
+    The interface aborts a sequence by calling the MCP server directly, so the agent would only
+    see that the sequence was aborted, and not why. Notes of the aborts are given to it with the
+    next result of a call waiting for the sequence, or with the next prompt.
+    """
+
+    notes: list[str] = field(default_factory=list)
+
+    def add(self, note: str) -> None:
+        """Add a note of an abort, e.g. "the user aborted sequence 'scan'".
+
+        :param note: what happened, as a clause to follow "Note from the agent's interface: "
+        """
+        self.notes.append(note)
+
+    def take(self) -> str | None:
+        """Return the pending notes as one note for the agent, and clear them.
+
+        :return: the note, or None if there are none
+        """
+        if not self.notes:
+            return None
+        note = f"Note from the agent's interface: {'; '.join(self.notes)}."
+        self.notes.clear()
+        return note
+
+    def discard(self, note: str) -> None:
+        """Remove a note, if it is still pending, e.g. of an abort that failed.
+
+        :param note: the note, as added
+        """
+        if note in self.notes:
+            self.notes.remove(note)
+
+    def clear(self) -> None:
+        """Clear the pending notes."""
+        self.notes.clear()
+
+
+@dataclass
 class ChatSession:
     """State of a chat session: the agent, its connection to the server and the user interface."""
 
@@ -70,6 +112,8 @@ class ChatSession:
     auto_approved: dict[str, str] = field(default_factory=dict)
     usage: TokenUsage = field(default_factory=TokenUsage)
     conversations: int = 1
+    #: aborts to tell the agent about, shared with its AbortNoteMiddleware
+    abort_notes: AbortNotes = field(default_factory=AbortNotes)
 
     @property
     def run_config(self) -> dict:
@@ -80,6 +124,8 @@ class ChatSession:
         """Start a new conversation, so that the agent no longer sees earlier messages."""
         self.conversations += 1
         self.thread_id = f"{THREAD_ID}-{self.conversations}"
+        # The new conversation doesn't know about the sequences aborted in the old one
+        self.abort_notes.clear()
 
     def status(self) -> SessionStatus:
         """Return the current status of the session."""

@@ -27,7 +27,7 @@ from odin_sequencer_agent.approvals import (
 )
 from odin_sequencer_agent.config import McpAgentConfig
 from odin_sequencer_agent.frontend import AgentUI, TurnInterrupted
-from odin_sequencer_agent.session import TokenUsage, run_cancellable
+from odin_sequencer_agent.session import AbortNotes, TokenUsage, run_cancellable
 from odin_sequencer_agent.terminal import (
     CommandCompleter,
     TerminalUI,
@@ -310,8 +310,16 @@ async def test_sigint_during_tool_cancels_turn_and_offers_abort(capsys, monkeypa
         ("get_execution_status", {"wait_s": 0}), ("abort_sequence", {}),
         ("get_execution_status", {"wait_s": 0}),
     ]
+    # The agent is told with the next prompt
+    assert session.abort_notes.notes == [
+        "between your replies, the user aborted sequence 'slow_seq' using the agent's interface, "
+        "and its state is now running"
+    ]
     monkeypatch.setattr(sys.modules[__name__], "SEND_SIGINT", False)
     await check_repaired(session, model)
+    messages = (await session.agent.aget_state(session.run_config)).values["messages"]
+    assert messages[3].content.startswith("Note from the agent's interface: between your replies")
+    assert messages[3].content.endswith("\n\nagain")
 
 
 @pytest.mark.anyio
@@ -517,13 +525,83 @@ def test_status_fields_running_and_failed():
 @pytest.mark.parametrize("answer, aborted", [("y", True), ("n", False), (None, False)])
 def test_command_abort(capsys, answer, aborted):
     """Test that /abort aborts the sequence only if the user confirms, then shows the outcome."""
-    session = command_session(answers=[answer])
+    session = command_session(answers=[answer], state="aborted")
     run_command(session, "/abort")
     expected = [("abort_sequence", {}), ("get_execution_status", {"wait_s": 0})]
     assert session.client.calls == (expected if aborted else [])
     out = capsys.readouterr().out
     assert ("Sequence execution aborted" in out) is aborted
     assert ("Execution status" in out) is aborted
+    # A note to tell the agent with the next prompt
+    assert session.abort_notes.notes == ([
+        "between your replies, the user aborted sequence 'slow_seq' using the agent's interface, "
+        "and its state is now aborted"
+    ] if aborted else [])
+
+
+def test_command_abort_without_a_sequence_leaves_no_note():
+    """Test that /abort when no sequence has run doesn't tell the agent anything.
+
+    The server says it aborted even when nothing was running.
+    """
+    session = command_session(answers=["y"], results={"get_execution_status": {"state": "idle"}})
+    run_command(session, "/abort")
+    assert session.abort_notes.notes == []
+
+
+def test_abort_notes():
+    """Test that notes of aborts are given as one note, once, and dropped by a new conversation."""
+    notes = AbortNotes()
+    assert notes.take() is None
+    notes.add("one thing")
+    notes.add("another")
+    assert notes.take() == "Note from the agent's interface: one thing; another."
+    assert notes.take() is None
+
+    session = command_session()
+    session.abort_notes.add("old")
+    session.new_conversation()
+    assert session.abort_notes.take() is None
+
+
+@pytest.mark.anyio
+async def test_abort_note_middleware_adds_notes_to_sequence_results():
+    """Test that notes of aborts are added to the next result reporting a sequence, only."""
+
+    @lc_tool
+    async def list_sequences() -> str:
+        """List the sequences."""
+        return "[]"
+
+    @lc_tool
+    async def execute_sequence() -> str:
+        """Run a sequence."""
+        return '{"state": "aborted"}'
+
+    notes = AbortNotes()
+    notes.add("the user aborted it")
+    model = FakeModel(seen=[], responses=[
+        AIMessage("", tool_calls=[{"name": "list_sequences", "args": {}, "id": "c1"}]),
+        AIMessage("", tool_calls=[{"name": "execute_sequence", "args": {}, "id": "c2"},
+                                  {"name": "execute_sequence", "args": {}, "id": "c3"}]),
+        AIMessage("done"),
+    ])
+    agent = create_agent(model, tools=[list_sequences, execute_sequence],
+                         middleware=[engine.AbortNoteMiddleware(notes)])
+    messages = (await agent.ainvoke({"messages": [{"role": "user", "content": "go"}]}))["messages"]
+    results = [m.content for m in messages if isinstance(m, ToolMessage)]
+    assert sorted(results) == sorted([
+        "[]",
+        '{"state": "aborted"}\n\nNote from the agent\'s interface: the user aborted it.',
+        '{"state": "aborted"}',
+    ])
+
+
+def test_add_text_to_content_blocks():
+    """Test that a note is added to a tool result with a list of content blocks as a new block."""
+    message = ToolMessage(content=[{"type": "text", "text": "result"}], tool_call_id="c1")
+    engine.add_text(message, "note")
+    assert message.content == [{"type": "text", "text": "result"}, {"type": "text", "text": "note"}]
 
 
 def test_command_approvals(capsys):

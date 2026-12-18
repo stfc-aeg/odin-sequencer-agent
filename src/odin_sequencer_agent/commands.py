@@ -137,6 +137,16 @@ def status_fields(status: dict[str, Any]) -> list[tuple[str, str]]:
 
 async def show_status(session: ChatSession, args: list[str]) -> None:
     """Show the status of the current or most recent sequence execution."""
+    await report_status(session)
+
+
+async def report_status(session: ChatSession) -> dict[str, Any]:
+    """Show the status of the current or most recent sequence execution, returning it.
+
+    :param session: chat session
+    :return: the execution status
+    :raises ToolError: if the tool call fails
+    """
     status = await call_tool_data(session.client, "get_execution_status", {"wait_s": 0})
     session.ui.fields("Execution status", status_fields(status))
     logs = status.get("logs") or []
@@ -146,6 +156,7 @@ async def show_status(session: ChatSession, args: list[str]) -> None:
             session.ui.info(f"({omitted} earlier log lines not shown)")
         for line in logs[-MAX_STATUS_LOGS:]:
             session.ui.info(f"  {line}")
+    return status
 
 
 async def abort(session: ChatSession, args: list[str]) -> None:
@@ -159,7 +170,8 @@ async def abort(session: ChatSession, args: list[str]) -> None:
 async def abort_and_report(session: ChatSession) -> None:
     """Abort the running sequence outside a turn, then show the execution's outcome.
 
-    Outside a turn, no tool call of the agent's reports the outcome, so it is shown here.
+    Outside a turn, no tool call of the agent's reports the outcome, so it is shown here, and the
+    agent is told with the next prompt.
 
     :param session: chat session
     :raises ToolError: if a tool call fails
@@ -168,25 +180,42 @@ async def abort_and_report(session: ChatSession) -> None:
     session.ui.info(result.get("message", "Abort requested."))
     # The server waits for the sequence to stop before replying, so its outcome is known now,
     # unless the sequence doesn't check for abort requests
-    await show_status(session, [])
+    status = await report_status(session)
+    # The server says it aborted even when nothing was running, so the status says whether
+    # there was a sequence to abort
+    if status.get("sequence"):
+        session.abort_notes.add(
+            f"between your replies, the user aborted sequence '{status['sequence']}' using the "
+            f"agent's interface, and its state is now {status.get('state', 'unknown')}"
+        )
 
 
 async def abort_when_requested(session: ChatSession) -> None:
     """Abort the running sequence whenever the user asks during a turn, without confirmation.
 
     The turn carries on: the agent's call waiting for the sequence returns its outcome, which the
-    agent reports. Errors are shown rather than raised, so that they don't end the turn.
+    agent reports, told by a note that the user asked. Errors are shown rather than raised, so
+    that they don't end the turn.
 
     :param session: chat session
     """
     ui = session.ui
+    note = (
+        "during your reply, the user asked to abort the running sequence, using the agent's "
+        "interface rather than asking you"
+    )
     while True:
         await ui.wait_for_abort()
         ui.info("Aborting the sequence…")
+        # Noted before the abort is made: the server replies once the sequence has stopped, which
+        # is when the agent's call waiting for it returns, so the reply often comes after the
+        # call's result, and the note must already be there to be added to it
+        session.abort_notes.add(note)
         try:
             result = await call_tool_data(session.client, "abort_sequence")
         except Exception as e:  # noqa: BLE001 - shown to the user, and the turn continues
             logger.debug("Abort failed", exc_info=True)
+            session.abort_notes.discard(note)
             ui.error(f"Failed to abort the sequence: {e}")
             continue
         ui.info(result.get("message", "Abort requested."))
