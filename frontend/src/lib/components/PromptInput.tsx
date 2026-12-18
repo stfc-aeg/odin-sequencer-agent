@@ -7,7 +7,8 @@ const MAX_ROWS = 6;
  * The box for the user's prompts, pinned below the conversation.
  *
  * Enter sends the prompt and Shift+Enter starts a new line. The user can type while the agent is
- * busy, but not send; Stop then cancels the agent's turn. The text is kept by the parent, so that
+ * busy, but not send, apart from /abort to abort the running sequence; Stop then cancels the
+ * agent's turn. The text is kept by the parent, so that
  * it can put text in the box too, e.g. a command chosen in the sidebar.
  */
 export function PromptInput({
@@ -24,7 +25,7 @@ export function PromptInput({
   onTextChange: (text: string) => void;
   /** whether a prompt can be sent now */
   canSend: boolean;
-  /** whether to offer Stop, to cancel the agent's turn */
+  /** whether to offer Stop, to cancel the agent's turn, instead of Send */
   canStop: boolean;
   onSend: (text: string) => void;
   onStop: () => void;

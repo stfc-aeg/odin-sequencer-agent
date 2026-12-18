@@ -41,6 +41,8 @@ export function AgentChat({ session, sidebar = true }: { session: AgentSession; 
   const panel = useSidebar();
   const [draft, setDraft] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
+  // During a turn, /abort is the one prompt the agent takes, to abort the running sequence
+  const abortTyped = isAbortCommand(draft);
   const editPrompt = useCallback((text: string) => {
     setDraft(text);
     input.current?.focus();
@@ -68,8 +70,8 @@ export function AgentChat({ session, sidebar = true }: { session: AgentSession; 
         <PromptInput
           text={draft}
           onTextChange={setDraft}
-          canSend={open && !busy}
-          canStop={open && busy && !state.status.activity}
+          canSend={open && (!busy || (abortTyped && !state.status.activity))}
+          canStop={open && busy && !state.status.activity && !abortTyped}
           onSend={session.sendPrompt}
           onStop={session.cancel}
           inputRef={input}
@@ -82,4 +84,9 @@ export function AgentChat({ session, sidebar = true }: { session: AgentSession; 
       </div>
     </div>
   );
+}
+
+/** Return whether a prompt is the /abort command, as the agent recognises it. */
+function isAbortCommand(text: string): boolean {
+  return text.trim().split(/\s+/)[0].toLowerCase() === "/abort";
 }

@@ -3,10 +3,15 @@ import { Button, Spinner } from "react-bootstrap";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { runningStep, type AgentItem, type Item } from "../session";
+import { runningStep, type AgentItem, type Item, type ToolStep } from "../session";
 import { FieldsItem, MessageItem, TableItem } from "./CommandOutput";
 import { QuestionCard, type QuestionActions } from "./QuestionCard";
 import { RunningStep, ToolActivity } from "./ToolActivity";
+
+/** The user's actions in the conversation: answering questions and aborting a sequence. */
+export interface TranscriptActions extends QuestionActions {
+  abortSequence: () => void;
+}
 
 /** How close to the bottom, in pixels, counts as at the bottom for scrolling. */
 const AT_BOTTOM = 40;
@@ -22,8 +27,8 @@ export function Transcript({
   onExample,
 }: {
   items: Item[];
-  actions: QuestionActions;
-  /** whether answering questions is disabled, e.g. while disconnected */
+  actions: TranscriptActions;
+  /** whether answering questions and aborting are disabled, e.g. while disconnected */
   disabled: boolean;
   /** prompts offered while the conversation is empty */
   examplePrompts: string[];
@@ -90,7 +95,7 @@ const ItemView = memo(function ItemView({
   disabled,
 }: {
   item: Item;
-  actions: QuestionActions;
+  actions: TranscriptActions;
   disabled: boolean;
 }) {
   switch (item.kind) {
@@ -132,7 +137,7 @@ function AgentReply({
   disabled,
 }: {
   reply: AgentItem;
-  actions: QuestionActions;
+  actions: TranscriptActions;
   disabled: boolean;
 }) {
   const last = reply.parts.at(-1);
@@ -162,7 +167,16 @@ function AgentReply({
             );
         }
       })}
-      {running ? <RunningStep step={running} /> : null}
+      {running ? (
+        <RunningStep
+          // A new component for each call, so that one being aborted doesn't hide the offer from
+          // the next
+          key={stepIndex(reply, running)}
+          step={running}
+          onAbort={actions.abortSequence}
+          disabled={disabled}
+        />
+      ) : null}
       {thinking ? (
         <span className="text-body-secondary">
           <Spinner animation="grow" size="sm" className="me-1" aria-hidden />
@@ -171,6 +185,11 @@ function AgentReply({
       ) : null}
     </div>
   );
+}
+
+/** Return the position of a tool call among all the reply's tool calls. */
+function stepIndex(reply: AgentItem, step: ToolStep): number {
+  return reply.parts.flatMap((part) => (part.kind === "tools" ? part.steps : [])).indexOf(step);
 }
 
 const MARKDOWN_COMPONENTS: Components = {

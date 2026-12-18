@@ -28,6 +28,7 @@ export interface AgentProtocol {
     | ApprovalResponse
     | ConfirmResponse
     | CancelMessage
+    | AbortSequence
     | NewConversation
     | ResetApprovals;
 }
@@ -218,6 +219,15 @@ export interface ConfirmResponse {
  */
 export interface CancelMessage {
   type: "cancel";
+}
+/**
+ * A request to abort the running sequence.
+ *
+ * During a turn, the sequence is aborted without confirmation and the turn carries on, so that
+ * the agent reports the outcome. Otherwise the agent asks for confirmation, as for /abort.
+ */
+export interface AbortSequence {
+  type: "abort_sequence";
 }
 /**
  * A request to start a new conversation, clearing the transcript.

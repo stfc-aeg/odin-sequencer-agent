@@ -31,6 +31,11 @@ export interface AgentSession {
   confirm: (id: string, confirmed: boolean) => void;
   /** Cancel the current turn, or the question being asked. */
   cancel: () => void;
+  /**
+   * Abort the running sequence: straight away during a turn, which carries on so that the agent
+   * reports the outcome, or otherwise after the agent asks for confirmation, as for /abort.
+   */
+  abortSequence: () => void;
   /** Start a new conversation, clearing the transcript. */
   newConversation: () => void;
   /** Clear the tool calls allowed for the session. */
@@ -133,6 +138,7 @@ export function useAgentSession({ url, onError }: AgentSessionOptions = {}): Age
       [send],
     ),
     cancel: useCallback(() => send({ type: "cancel" }), [send]),
+    abortSequence: useCallback(() => send({ type: "abort_sequence" }), [send]),
     newConversation: useCallback(() => send({ type: "new_conversation" }), [send]),
     resetApprovals: useCallback(() => send({ type: "reset_approvals" }), [send]),
   };

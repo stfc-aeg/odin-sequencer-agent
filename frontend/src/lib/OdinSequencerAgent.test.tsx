@@ -23,6 +23,7 @@ function fakeSession(events: ServerEvent[], connection: AgentSession["connection
       sent.push({ type: "approval_response", id, decision, reason }),
     confirm: (id, confirmed) => sent.push({ type: "confirm_response", id, confirmed }),
     cancel: () => sent.push({ type: "cancel" }),
+    abortSequence: () => sent.push({ type: "abort_sequence" }),
     newConversation: () => sent.push({ type: "new_conversation" }),
     resetApprovals: () => sent.push({ type: "reset_approvals" }),
   };
@@ -103,6 +104,64 @@ describe("AgentChat", () => {
     await user.click(screen.getByRole("button", { name: "Stop" }));
     expect(sent).toEqual([{ type: "cancel" }]);
     expect(screen.getByText("Thinking…")).toBeInTheDocument();
+  });
+
+  it("sends /abort while busy, in place of Stop", async () => {
+    const user = userEvent.setup();
+    const { session, sent } = fakeSession([{ ...idleStatus, busy: true }, { type: "turn_start" }]);
+    render(<AgentChat session={session} />);
+    const prompt = screen.getByLabelText("Prompt");
+    await user.type(prompt, "/Abort");
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    await user.type(prompt, "{Enter}");
+    expect(sent).toEqual([{ type: "prompt", text: "/Abort" }]);
+    expect(prompt).toHaveValue("");
+
+    // Other prompts and commands still can't be sent
+    await user.type(prompt, "/abortion{Enter}");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("doesn't send /abort while the agent is starting", async () => {
+    const user = userEvent.setup();
+    const { session, sent } = fakeSession([
+      { ...idleStatus, busy: true, activity: "Loading model p:m…" },
+    ]);
+    render(<AgentChat session={session} />);
+    await user.type(screen.getByLabelText("Prompt"), "/abort{Enter}");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(sent).toEqual([]);
+  });
+
+  it("offers to abort a running sequence", async () => {
+    const user = userEvent.setup();
+    const run = { type: "tool_call", name: "execute_sequence", args: {}, summary: "Run add" } as const;
+    const { session, sent } = fakeSession([{ type: "turn_start" }, run]);
+    const { rerender } = render(<AgentChat session={session} />);
+    await user.click(screen.getByRole("button", { name: "Abort sequence" }));
+    expect(sent).toEqual([{ type: "abort_sequence" }]);
+    expect(screen.getByRole("button", { name: "Aborting…" })).toBeDisabled();
+
+    // Offered again for the next call waiting for the sequence
+    const status = { type: "tool_call", name: "get_execution_status", args: {}, summary: "" } as const;
+    const next = fakeSession([
+      { type: "turn_start" },
+      run,
+      { type: "tool_result", content: "{}", error: false },
+      status,
+    ]).session;
+    rerender(<AgentChat session={next} />);
+    expect(screen.getByRole("button", { name: "Abort sequence" })).toBeEnabled();
+
+    // Not for other tools, nor while disconnected
+    const other = { type: "tool_call", name: "get_sequences", args: {}, summary: "" } as const;
+    rerender(<AgentChat session={fakeSession([{ type: "turn_start" }, other]).session} />);
+    expect(screen.getByText("get_sequences", { selector: ".osa-running span" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Abort sequence" })).toBeNull();
+    rerender(<AgentChat session={fakeSession([{ type: "turn_start" }, run], "closed").session} />);
+    expect(screen.getByRole("button", { name: "Abort sequence" })).toBeDisabled();
   });
 
   it("shows the running tool call's progress without opening the tool calls", () => {
@@ -338,7 +397,8 @@ describe("useAgentSession", () => {
     expect(result.current.connection).toBe("open");
     expect(result.current.state.items).toHaveLength(8);
     act(() => result.current.sendPrompt("hi"));
-    expect(first.sent).toEqual([{ type: "prompt", text: "hi" }]);
+    act(() => result.current.abortSequence());
+    expect(first.sent).toEqual([{ type: "prompt", text: "hi" }, { type: "abort_sequence" }]);
 
     act(() => first.drop());
     expect(result.current.connection).toBe("closed");
@@ -347,7 +407,7 @@ describe("useAgentSession", () => {
     }));
     // Not sent while disconnected
     act(() => result.current.cancel());
-    expect(first.sent).toHaveLength(1);
+    expect(first.sent).toHaveLength(2);
 
     act(() => vi.advanceTimersByTime(500));
     const second = FakeWebSocket.instances[1];
